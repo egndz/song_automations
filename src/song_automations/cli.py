@@ -29,6 +29,13 @@ from song_automations.logging import setup_logging
 from song_automations.matching.isrc import IsrcFinder
 from song_automations.matching.matcher import Tier
 from song_automations.matching.resolver import SpotifySearcher
+from song_automations.mirror import (
+    LINKS_FILE,
+    FolderResult,
+    MirrorError,
+    mirror_library,
+    unlinked_folders,
+)
 from song_automations.notify import notify_attention
 from song_automations.reports.audit import DISAGREEMENTS_NAME, run_audit
 from song_automations.reports.matches import write_match_report
@@ -440,6 +447,106 @@ def setlist(
     hint = snapshots.hint
     if hint:
         console.print(hint)
+
+
+def _mirror_table(results: list[FolderResult], dry_run: bool) -> Table:
+    """Builds the table of what the mirror did to each folder.
+
+    Args:
+        results: One result per linked folder.
+        dry_run: Whether nothing was moved.
+
+    Returns:
+        The table.
+    """
+    table = Table(title="Local folders against Spotify")
+    table.add_column("Folder")
+    table.add_column("On Spotify", justify="right")
+    table.add_column("Files", justify="right")
+    table.add_column("Would remove" if dry_run else "Removed", justify="right")
+    table.add_column("No file yet", justify="right")
+    for result in results:
+        table.add_row(
+            escape(result.folder),
+            str(result.tracks),
+            str(result.files),
+            "skipped" if result.skipped else str(len(result.removed)),
+            str(len(result.missing)),
+        )
+    return table
+
+
+def _print_mirror_details(result: FolderResult, dry_run: bool) -> None:
+    """Prints the files and tracks behind one row of the mirror table.
+
+    Args:
+        result: Result of one folder.
+        dry_run: Whether nothing was moved.
+    """
+    if not (result.skipped or result.removed or result.unsure or result.missing):
+        return
+    console.print(f"\n[bold]{escape(result.folder)}[/bold]")
+    if result.skipped:
+        console.print(f"  [yellow]{escape(result.skipped)}[/yellow]")
+    if result.removed:
+        console.print("  Not in the playlist, would be removed:" if dry_run else "  Removed, no longer in the playlist:")
+        for name in result.removed:
+            console.print(f"    {escape(name)}")
+    if result.moved_to:
+        console.print(f"  They are in {escape(str(result.moved_to))}")
+    for name, title in result.unsure:
+        console.print(f"  [yellow]Kept {escape(name)}: the name is close to {escape(title)}, which has no file.[/yellow]")
+    if result.missing:
+        console.print("  In the playlist, no file yet:")
+        for title in result.missing:
+            console.print(f"    {escape(title)}")
+
+
+@app.command("mirror")
+def mirror(
+    library: Annotated[
+        Path | None,
+        typer.Argument(help="Folder with one folder per playlist and a playlists.tsv. Default: LOCAL_LIBRARY_DIR."),
+    ] = None,
+    only: Annotated[
+        str | None,
+        typer.Option("--only", help="Mirror just this folder."),
+    ] = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", "-n", help="Show what would be removed without moving anything."),
+    ] = False,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Remove even when most files of a folder are not in its playlist."),
+    ] = False,
+) -> None:
+    """Remove local files whose track left the Spotify playlist their folder follows."""
+    settings = _init_settings()
+    library = library or settings.local_library_dir
+    if library is None:
+        console.print("[red]Pass the library folder or set LOCAL_LIBRARY_DIR.[/red]")
+        raise typer.Exit(1)
+    stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
+    with _friendly_errors(settings):
+        client = SpotifyClient(settings)
+        try:
+            results = mirror_library(client, library.expanduser(), stamp, only, dry_run, force)
+            loose = unlinked_folders(library.expanduser(), client.get_user_playlists())
+        except MirrorError as error:
+            console.print(f"[red]{escape(str(error))}[/red]")
+            raise typer.Exit(1) from error
+    console.print(_mirror_table(results, dry_run))
+    for result in results:
+        _print_mirror_details(result, dry_run)
+    if not loose:
+        return
+    console.print(f"\nFolders without a line in {LINKS_FILE}, left alone: {escape(', '.join(name for name, _ in loose))}")
+    known = [(name, playlist) for name, playlist in loose if playlist is not None]
+    if known:
+        console.print("These carry the name of one of your playlists. Add the line to have the folder follow it:")
+    for name, playlist in known:
+        console.print(f"  {escape(name)}\thttps://open.spotify.com/playlist/{playlist.id}", soft_wrap=True)
 
 
 @app.command("login")

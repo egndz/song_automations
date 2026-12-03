@@ -727,11 +727,13 @@ class SpotifyClient:
         self._call(self._client.current_user_unfollow_playlist, playlist_id)
         self.invalidate_playlist_cache()
 
-    def get_playlist_tracks(self, playlist_id: str) -> list[SpotifyTrack]:
+    def get_playlist_tracks(self, playlist_id: str, with_local: bool = False) -> list[SpotifyTrack]:
         """Get all tracks in a playlist.
 
         Args:
             playlist_id: Spotify playlist ID.
+            with_local: Whether to include the files a user added from their computer.
+                Such a track has no Spotify id, so its uri stands in for the id.
 
         Returns:
             List of SpotifyTrack objects.
@@ -745,8 +747,12 @@ class SpotifyClient:
 
             for entry in results["items"]:
                 item = entry.get("item") or entry.get("track")
-                if item is None or item.get("type", "track") != "track" or item.get("id") is None:
+                if item is None or item.get("type", "track") != "track":
                     continue
+                if item.get("id") is None:
+                    if not (with_local and item.get("uri") and item.get("name")):
+                        continue
+                    item = {**item, "id": item["uri"]}
                 tracks.append(self._parse_track(item))
 
             if not results["next"]:

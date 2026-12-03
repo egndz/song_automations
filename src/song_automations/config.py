@@ -24,6 +24,7 @@ class Settings(BaseSettings):
         want_playlist_name: Playlist whose tracks go on the Discogs wantlist.
         playlist_prefix: Prefix for created playlists.
         setlist_playlist_prefix: Prefix for playlists made from the tracklist of a video.
+        local_library_dir: Folder of playlist folders that the mirror command keeps in step with Spotify.
         soundcloud_gated_tracks: Whether SoundCloud tracks the account cannot play in full may match.
         spotify_search_budget: Spotify searches allowed in any 23 hours.
         login_wait_seconds: Seconds to wait for a login page to be approved in the browser.
@@ -94,6 +95,11 @@ class Settings(BaseSettings):
     setlist_playlist_prefix: str = Field(
         default="Set - ",
         description="Prefix for playlists made from the tracklist of a video",
+    )
+
+    local_library_dir: Path | None = Field(
+        default=None,
+        description="Folder of playlist folders that the mirror command keeps in step with Spotify",
     )
 
     soundcloud_gated_tracks: bool = Field(

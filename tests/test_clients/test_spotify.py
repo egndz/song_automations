@@ -344,6 +344,21 @@ class TestSpotifyRateLimitsAndNewApi:
         client._client.playlist_items.return_value = {"items": [{field: raw}, {field: None}], "next": None}
         assert [t.id for t in client.get_playlist_tracks("p")] == ["1"]
 
+    @pytest.mark.parametrize(
+        ("with_local", "ids"),
+        [(False, ["1"]), (True, ["1", "spotify:local:a:b:Dub:300"])],
+    )
+    def test_playlist_reads_local_files_only_when_asked(self, monkeypatch, with_local, ids):
+        """A file added from a computer has no id, so it is left out unless asked for, and nameless ones always are."""
+        client = self._client(monkeypatch)
+        known = {"id": "1", "uri": "u", "name": "n", "artists": [{"name": "a"}]}
+        local = {"id": None, "uri": "spotify:local:a:b:Dub:300", "name": "Dub", "artists": [{"name": "a"}]}
+        nameless = {"id": None, "uri": "spotify:local::::0", "name": "", "artists": []}
+        episode = {"id": "e", "uri": "spotify:episode:e", "name": "Talk", "type": "episode"}
+        items = [{"item": raw} for raw in (known, local, nameless, episode)]
+        client._client.playlist_items.return_value = {"items": items, "next": None}
+        assert [t.id for t in client.get_playlist_tracks("p", with_local=with_local)] == ids
+
     def test_expired_login_is_named(self, monkeypatch):
         """An expired refresh token asks for the browser, plainly."""
         client = self._client(monkeypatch)
