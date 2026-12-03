@@ -36,11 +36,12 @@ class MirrorError(RuntimeError):
 class PlaylistReader(Protocol):
     """What the mirror needs from Spotify."""
 
-    def get_playlist_tracks(self, playlist_id: str) -> list[SpotifyTrack]:
+    def get_playlist_tracks(self, playlist_id: str, with_local: bool = False) -> list[SpotifyTrack]:
         """Lists the tracks of a playlist.
 
         Args:
             playlist_id: Spotify playlist id.
+            with_local: Whether to include files the user added from their computer.
 
         Returns:
             The tracks.
@@ -164,7 +165,7 @@ def read_links(library: Path) -> list[Link]:
         The links in file order.
 
     Raises:
-        MirrorError: When the file is absent or a line cannot be read.
+        MirrorError: When the file is absent, a line cannot be read or a folder is named twice.
     """
     path = library / LINKS_FILE
     if not path.is_file():
@@ -184,6 +185,8 @@ def read_links(library: Path) -> list[Link]:
             raise MirrorError(
                 f"Line {number} of {path} is not a folder name followed by a Spotify playlist link."
             )
+        if any(link.folder == folder for link in links):
+            raise MirrorError(f"Line {number} of {path} names the folder '{folder}' a second time.")
         links.append(Link(folder, found.group(1)))
     return links
 
@@ -284,13 +287,15 @@ def mirror_folder(
 ) -> FolderResult:
     """Sets aside the files of a folder whose track left the playlist.
 
-    A folder that would lose most of its files is left alone unless forced,
-    since that looks like a link to the wrong playlist.
+    A folder that would lose all or most of its files is left alone unless
+    forced, since that looks like a link to the wrong playlist. A folder for
+    the removed files that cannot be made, or that is already there, also
+    leaves the folder alone.
 
     Args:
         folder: Playlist folder.
         tracks: Tracks of the playlist.
-        removed_to: Folder the removed files move to, made when needed.
+        removed_to: Folder the removed files move to. It must not exist yet.
         dry_run: Whether to only report.
         force: Whether to remove even when most files would go.
 
@@ -306,7 +311,8 @@ def mirror_folder(
         unsure=[(path.name, track_title(track)) for path, track in plan.unsure],
         missing=[track_title(track) for track in plan.missing],
     )
-    if len(plan.remove) > max(len(files) * MOST, FEW_FILES) and not force:
+    most = len(plan.remove) > max(len(files) * MOST, FEW_FILES)
+    if plan.remove and (most or len(plan.remove) == len(files)) and not force:
         result.skipped = (
             f"{len(plan.remove)} of {len(files)} files are not in the playlist. That looks like "
             "a link to the wrong playlist, so nothing was removed. Pass --force if it is right."
@@ -315,7 +321,12 @@ def mirror_folder(
     result.removed = [path.name for path in plan.remove]
     if dry_run or not plan.remove:
         return result
-    removed_to.mkdir(parents=True, exist_ok=True)
+    try:
+        removed_to.mkdir(parents=True)
+    except OSError as error:
+        result.removed = []
+        result.skipped = f"Could not make {removed_to} ({error.strerror}), so nothing was removed."
+        return result
     for path in plan.remove:
         shutil.move(str(path), removed_to / path.name)
     result.moved_to = removed_to
@@ -355,7 +366,7 @@ def mirror_library(
     results = []
     for link in links:
         try:
-            tracks = client.get_playlist_tracks(link.playlist_id)
+            tracks = client.get_playlist_tracks(link.playlist_id, with_local=True)
         except SpotifyException as error:
             reason = f"Spotify did not return the playlist ({error.http_status}), so nothing was touched."
             results.append(FolderResult(folder=link.folder, skipped=reason))

@@ -23,11 +23,12 @@ class FakeSpotify:
     def __init__(self, settings) -> None:
         self.settings = settings
 
-    def get_playlist_tracks(self, playlist_id):
+    def get_playlist_tracks(self, playlist_id, with_local=False):
         """Lists the tracks.
 
         Args:
             playlist_id: Playlist id.
+            with_local: Whether local files are wanted.
 
         Returns:
             The two tracks of the only playlist.

@@ -64,11 +64,12 @@ class FakeSpotify:
     def __init__(self, playlists: dict) -> None:
         self.playlists = playlists
 
-    def get_playlist_tracks(self, playlist_id: str) -> list[SpotifyTrack]:
+    def get_playlist_tracks(self, playlist_id: str, with_local: bool = False) -> list[SpotifyTrack]:
         """Lists the tracks of a playlist.
 
         Args:
             playlist_id: Spotify playlist id.
+            with_local: Whether local files are wanted, which the mirror must ask for.
 
         Returns:
             The tracks.
@@ -76,6 +77,7 @@ class FakeSpotify:
         Raises:
             SpotifyException: When the dictionary holds an error for the playlist.
         """
+        assert with_local
         held = self.playlists[playlist_id]
         if isinstance(held, Exception):
             raise held
@@ -136,6 +138,7 @@ def test_read_links_reads_folder_and_playlist(tmp_path, text, links):
         "../elsewhere\thttps://open.spotify.com/playlist/abc123\n",
         "a/b\thttps://open.spotify.com/playlist/abc123\n",
         "..\thttps://open.spotify.com/playlist/abc123\n",
+        "a\tspotify:playlist:abc123\na\tspotify:playlist:def456\n",
         None,
     ],
 )
@@ -243,24 +246,41 @@ def test_mirror_folder_sets_removed_files_aside(tmp_path, dry_run, left, moved):
 
 
 @pytest.mark.parametrize(
-    ("count", "force", "removed", "skipped"),
+    ("count", "held", "force", "removed", "skipped"),
     [
-        (4, False, 0, True),
-        (4, True, 4, False),
-        (3, False, 3, False),
-        (0, False, 0, False),
+        (4, 1, False, 0, True),
+        (4, 1, True, 4, False),
+        (3, 1, False, 3, False),
+        (0, 1, False, 0, False),
+        (1, 0, False, 0, True),
+        (1, 0, True, 1, False),
     ],
 )
-def test_mirror_folder_leaves_a_folder_that_would_lose_most_files(tmp_path, count, force, removed, skipped):
-    """Losing most of a folder looks like a wrong link, so it needs --force, unless only a few files go."""
+def test_mirror_folder_leaves_a_folder_that_would_lose_most_files(tmp_path, count, held, force, removed, skipped):
+    """Losing all or most of a folder looks like a wrong link, so it needs --force, unless only a few of many go."""
     folder = tmp_path / "set"
-    fill(folder, ["Bicep - Glue.mp3", *[f"Artist {number} - Song.mp3" for number in range(count)]])
+    fill(folder, [*["Bicep - Glue.mp3"][:held], *[f"Artist {number} - Song.mp3" for number in range(count)]])
 
-    result = mirror_folder(folder, [track("Bicep", "Glue")], tmp_path / "aside", force=force)
+    result = mirror_folder(folder, [track("Bicep", "Glue")][:held], tmp_path / "aside", force=force)
 
     assert len(result.removed) == removed
     assert bool(result.skipped) is skipped
-    assert len(list(folder.iterdir())) == 1 + count - removed
+    assert len(list(folder.iterdir())) == held + count - removed
+
+
+@pytest.mark.parametrize("blocker", ["folder", "file"])
+def test_mirror_folder_removes_nothing_when_the_place_for_removed_files_is_taken(tmp_path, blocker):
+    """A folder for removed files that already exists, or cannot be made, leaves every file where it is."""
+    folder = tmp_path / "set"
+    fill(folder, ["Bicep - Glue.mp3", "Fluke - Zion.mp3"])
+    aside = tmp_path / "aside"
+    aside.mkdir() if blocker == "folder" else aside.write_bytes(b"")
+
+    result = mirror_folder(folder, [track("Bicep", "Glue")], aside)
+
+    assert result.removed == []
+    assert "nothing was removed" in result.skipped
+    assert len(list(folder.iterdir())) == 2
 
 
 def test_mirror_folder_reports_every_track_of_a_folder_that_does_not_exist(tmp_path):

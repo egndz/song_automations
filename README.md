@@ -173,11 +173,12 @@ song-automations mirror ~/Music/sets
 song-automations mirror ~/Music/sets --only vibing_set
 ```
 
-- **Links**: the library holds a `playlists.tsv`. Each line is a folder name, a tab and the link of the Spotify playlist the folder follows. Folders without a line are never touched, and the ones that carry the name of one of your playlists are listed with the line to add.
+- **Links**: the library holds a `playlists.tsv`. Each line is a folder name, then a tab or spaces, then the link of the Spotify playlist the folder follows. A folder can follow one playlist only. Folders without a line are never touched, and the ones that carry the name of one of your playlists are listed with the line to add.
 - **Which file is which track**: files are expected to be named `Artists - Title`. Names are compared on letters and digits only, so punctuation, case and accents do not matter.
 - **Removed files**: they move to a dated folder in the Trash on a Mac, and to `.removed` inside the library elsewhere. Nothing is deleted for good.
 - **Close names**: a file whose name is nearly that of a playlist track without a file is kept and listed, since the title may only have been edited on Spotify.
-- **Wrong link guard**: a folder that would lose more than half of its files is left alone unless you pass `--force`.
+- **Wrong link guard**: a folder that would lose all of its files, or more than half and more than three, is left alone unless you pass `--force`.
+- **Files you added to the playlist yourself**: a track that Spotify shows as a local file counts as part of the playlist, so its file stays.
 - **Missing files**: playlist tracks without a file are listed. The command does not fetch audio.
 - **Setting**: `LOCAL_LIBRARY_DIR` names the library so the folder does not have to be passed.
 
