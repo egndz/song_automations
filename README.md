@@ -158,10 +158,28 @@ song-automations setlist tracklist.txt --name "Sunday set"
 - **Cuts from mixed compilations**: Spotify lists tracks of DJ mix albums blended into their neighbours. The track's own release is used when Spotify has it under the same title, otherwise the cut is used and marked in the table.
 - **Several copies of a track**: when Spotify has the same version more than once and nothing else tells the copies apart, the one whose title is closest to the tracklist is taken, so an extended remix is not swapped for its radio cut.
 - **Replace**: `--replace` makes an existing playlist hold exactly the set, in set order. What the playlist held is saved first and `restore` brings it back. Without it nothing is ever taken out.
-- **Playlist**: named `Set - <video title>` and private. Set `SETLIST_PLAYLIST_PREFIX` or pass `--name` to change the name. Tracks are only ever added, each recording once, so running a set again adds what was missing the first time and never removes anything.
+- **Playlist**: named `Set - <video title>`. The tool asks Spotify for a private playlist, but Spotify can still list it as public, so check its menu in the app. Set `SETLIST_PLAYLIST_PREFIX` or pass `--name` to change the name. Tracks are only ever added, each recording once, so running a set again adds what was missing the first time and never removes anything.
 - **Tracklist file**: when the tracklist is somewhere else, such as a comment or a tracklist site, copy it into a text file with one `Artist - Title` per line and pass the file.
 - **Searches**: each track costs one Spotify search from the same daily allowance the sync uses.
 - **Requirement**: [yt-dlp](https://github.com/yt-dlp/yt-dlp) has to be installed (`brew install yt-dlp`). A tracklist file needs nothing.
+
+### Keep local folders in step with Spotify
+
+For a library of audio files with one folder per playlist, `mirror` makes Spotify the source of truth: a file whose track was taken out of the playlist is removed from its folder.
+
+```bash
+song-automations mirror ~/Music/sets --dry-run
+song-automations mirror ~/Music/sets
+song-automations mirror ~/Music/sets --only vibing_set
+```
+
+- **Links**: the library holds a `playlists.tsv`. Each line is a folder name, a tab and the link of the Spotify playlist the folder follows. Folders without a line are never touched, and the ones that carry the name of one of your playlists are listed with the line to add.
+- **Which file is which track**: files are expected to be named `Artists - Title`. Names are compared on letters and digits only, so punctuation, case and accents do not matter.
+- **Removed files**: they move to a dated folder in the Trash on a Mac, and to `.removed` inside the library elsewhere. Nothing is deleted for good.
+- **Close names**: a file whose name is nearly that of a playlist track without a file is kept and listed, since the title may only have been edited on Spotify.
+- **Wrong link guard**: a folder that would lose more than half of its files is left alone unless you pass `--force`.
+- **Missing files**: playlist tracks without a file are listed. The command does not fetch audio.
+- **Setting**: `LOCAL_LIBRARY_DIR` names the library so the folder does not have to be passed.
 
 ### Undo a sync
 
