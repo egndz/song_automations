@@ -235,14 +235,13 @@ def test_write_info_puts_the_old_bytes_back_when_the_file_does_not_read_back(tmp
 def test_fill_file_fills_a_wav_file_from_its_id3_chunk_or_its_name(tmp_path, name, id3, extra, fields, info):
     """Fields Rekordbox cannot see are copied over, fields that hold a value stay, and a second run finds nothing."""
     path = make_wav(tmp_path / name, id3, extra)
-    audio = audio_of(path)[1]
+    start, audio = audio_of(path)
 
     assert fill_file(path) == fields
     assert read_info(path) == info
     assert fill_file(path) == []
-    assert audio_of(path)[1] == audio
-    if id3 is None and fields:
-        assert WAVE(path).tags["TPE1"].text == ["Bicep"]
+    assert audio_of(path) == (start, audio)
+    assert (WAVE(path).tags is None) == (id3 is None)
 
 
 @pytest.mark.parametrize(

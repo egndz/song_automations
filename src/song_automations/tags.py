@@ -264,6 +264,9 @@ def write_info(path: Path, values: dict[str, str]) -> None:
 def _fill_wav(path: Path, dry_run: bool) -> list[str]:
     """Fills the INFO fields of a WAV file from its ID3 tag or its name.
 
+    Only the INFO chunk is written. The ID3 chunk is read and left as it is,
+    since saving it can move the audio inside the file.
+
     Args:
         path: WAV file.
         dry_run: Whether to only report.
@@ -273,7 +276,7 @@ def _fill_wav(path: Path, dry_run: bool) -> list[str]:
 
     Raises:
         TagError: When the file is not a plain WAV file or did not read back right.
-        MutagenError: When the tags of the file cannot be read or written.
+        MutagenError: When the ID3 chunk of the file cannot be read.
     """
     have = read_info(path)
     audio = WAVE(path)
@@ -282,12 +285,6 @@ def _fill_wav(path: Path, dry_run: bool) -> list[str]:
     untagged = not wanted["INAM"] and not wanted["IART"] and not have.get("INAM") and not have.get("IART")
     if untagged and parts:
         wanted["IART"], wanted["INAM"] = parts
-        if not dry_run:
-            if audio.tags is None:
-                audio.add_tags()
-            audio.tags.add(TPE1(encoding=UTF16, text=[parts[0]]))
-            audio.tags.add(TIT2(encoding=UTF16, text=[parts[1]]))
-            audio.save()
     missing = {name: text for name, text in wanted.items() if text and not have.get(name)}
     if missing and not dry_run:
         write_info(path, missing)
