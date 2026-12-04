@@ -191,6 +191,19 @@ song-automations blacklist
 
 The words pick the track whose file name holds all of them as whole words, in any folder. Its name is written to `blacklist.txt` in the library, one `Artists - Title` per line, and its files move to a dated folder in the Trash. This reaches every folder, also the ones without a line in `playlists.tsv`. Words that fit more than one track are refused and the tracks are listed, so nothing goes that you did not mean. A line that starts with `#` is a note. A track that has no file can be added by its full name. From then on `mirror` removes a blacklisted file wherever it shows up again, does not list the track as missing, and tells you when a playlist still holds it. Your Spotify playlists are not changed. Without words the command shows the list.
 
+When Rekordbox shows a track without artist or album, the file lacks the tags Rekordbox reads:
+
+```bash
+song-automations tags --dry-run
+song-automations tags
+```
+
+- **WAV files**: Rekordbox reads the tags of a WAV file from its RIFF INFO chunk and ignores the ID3 chunk most taggers write. `tags` copies title, artist, album and genre from the ID3 chunk into the INFO chunk. Artwork has no place in that chunk, so Rekordbox shows none for a WAV file.
+- **Files without tags**: an MP3 or WAV file with neither title nor artist gets both from a file name of the form `Artists - Title`.
+- **What is left alone**: a field that already holds a value is never changed, and the audio is never rewritten. A WAV file is read again after the write, and its old bytes are put back when it does not read back right.
+- **Every run of `mirror` does the same**, so new files are filled in without a separate step.
+- **In Rekordbox**: it keeps what it read at import. Select the tracks, right-click and choose Reload Tags.
+
 ### Undo a sync
 
 Before a sync changes or deletes a playlist, it saves what the playlist held: every track in order, with its title and artist. The snapshots are plain JSON files in `~/.song_automations/snapshots/<run>/<platform>/`, one per playlist, where the run is named after the time it started. A run that changes nothing saves nothing, and neither does a dry run. A sync that saved something ends with a line naming the run and the command that undoes it.
