@@ -31,7 +31,6 @@ from song_automations.matching.matcher import Tier
 from song_automations.matching.resolver import SpotifySearcher
 from song_automations.mirror import (
     BLACKLIST_FILE,
-    FEW_FILES,
     LINKS_FILE,
     FolderResult,
     MirrorError,
@@ -521,13 +520,14 @@ def _print_sweep(sweep: Sweep, dry_run: bool) -> None:
         sweep: Files that went, or that would go.
         dry_run: Whether nothing was moved.
     """
-    if not sweep.files:
-        return
-    console.print("\nOn the blacklist, would be removed:" if dry_run else "\nRemoved, on the blacklist:")
+    if sweep.files:
+        console.print("\nOn the blacklist, would be removed:" if dry_run else "\nRemoved, on the blacklist:")
     for folder, name in sweep.files:
         console.print(f"  {escape(folder)}/{escape(name)}", soft_wrap=True)
     if sweep.moved_to:
         console.print(f"They are in {escape(str(sweep.moved_to))}", soft_wrap=True)
+    if sweep.error:
+        console.print(f"[red]{escape(sweep.error)}[/red]", soft_wrap=True)
 
 
 @app.command("mirror")
@@ -583,7 +583,7 @@ def mirror(
 def blacklist(
     words: Annotated[
         list[str] | None,
-        typer.Argument(help="Words of the track to keep out, or its full name as 'Artists - Title'. Without words the list is shown."),
+        typer.Argument(help="Whole words that pick one track, or its full name as 'Artists - Title'. Without words the list is shown."),
     ] = None,
     library: Annotated[
         Path | None,
@@ -613,8 +613,8 @@ def blacklist(
             "give its full name as 'Artists - Title'.[/red]"
         )
         raise typer.Exit(1)
-    if len(names) > FEW_FILES:
-        console.print(f"[red]These words fit {len(names)} tracks. Add words until only the ones you mean are left:[/red]")
+    if len(names) > 1:
+        console.print(f"[red]These words fit {len(names)} tracks, so nothing was done. Add words until only the one you mean is left:[/red]")
         for name in sorted(names):
             console.print(f"  {escape(name)}", soft_wrap=True)
         raise typer.Exit(1)
@@ -622,12 +622,10 @@ def blacklist(
     for name in names:
         said = "Added to the blacklist" if " ".join(name.split()) in added else "Already on the blacklist"
         console.print(f"{said}: {escape(name)}", soft_wrap=True)
-    try:
-        sweep = sweep_blacklist(library, datetime.now().strftime("%Y-%m-%d %H%M%S"))
-    except MirrorError as error:
-        console.print(f"[red]{escape(str(error))}[/red]")
-        raise typer.Exit(1) from error
+    sweep = sweep_blacklist(library, datetime.now().strftime("%Y-%m-%d %H%M%S"))
     _print_sweep(sweep, dry_run=False)
+    if sweep.error:
+        raise typer.Exit(1)
 
 
 @app.command("login")

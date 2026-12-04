@@ -374,7 +374,7 @@ def test_unlinked_folders_name_the_playlist_they_seem_to_follow(tmp_path, playli
     [
         (None, []),
         ("", []),
-        ("A, B - Song (X Remix)\n\n  Fluke - Zion  \n---\n", ["A, B - Song (X Remix)", "Fluke - Zion"]),
+        ("A, B - Song (X Remix)\n\n  Fluke - Zion  \n---\n# old bans\n", ["A, B - Song (X Remix)", "Fluke - Zion"]),
     ],
 )
 def test_read_blacklist_reads_one_name_per_line(tmp_path, text, names):
@@ -391,6 +391,9 @@ def test_read_blacklist_reads_one_name_per_line(tmp_path, text, names):
         (["mabudede", "KUSUSA"], ["afro/A, Kususa - Mabudede (Kususa Remix).mp3", "sunset/A, Kususa - Mabudede (Kususa Remix).mp3"]),
         (["kususa"], ["afro/A, Kususa - Mabudede (Kususa Remix).mp3", "afro/Kususa - Other.mp3", "sunset/A, Kususa - Mabudede (Kususa Remix).mp3"]),
         (["mabudede", "nobody"], []),
+        (["Mabudede (kususa remix)"], ["afro/A, Kususa - Mabudede (Kususa Remix).mp3", "sunset/A, Kususa - Mabudede (Kususa Remix).mp3"]),
+        (["mabu"], []),
+        (["oth"], []),
         (["!!", "-"], []),
         (["notes"], []),
     ],
@@ -449,23 +452,25 @@ def test_sweep_blacklist_takes_the_files_out_of_every_folder(tmp_path, monkeypat
     ("listed", "taken", "error"),
     [
         ("", False, None),
-        ("Fluke - Zion\n", True, "so the files in afro stayed"),
+        ("Fluke - Zion\n", True, "so the sweep stopped there"),
     ],
 )
 def test_sweep_blacklist_moves_nothing_it_cannot_place(tmp_path, monkeypatch, listed, taken, error):
-    """An empty blacklist sweeps nothing, and a folder that cannot be made leaves the files."""
+    """An empty blacklist sweeps nothing, and a folder that cannot be made stops the sweep and is reported."""
     monkeypatch.setattr(mirror, "removed_root", lambda library: library / ".removed")
+    fill(tmp_path / "aaa", ["Fluke - Zion.mp3"])
     fill(tmp_path / "afro", ["Fluke - Zion.mp3"])
+    fill(tmp_path / "zzz", ["Fluke - Zion.mp3"])
     (tmp_path / "blacklist.txt").write_text(listed, encoding="utf-8")
     if taken:
         fill(tmp_path / ".removed" / f"blacklist {STAMP}" / "afro", [])
 
-    if error:
-        with pytest.raises(MirrorError, match=error):
-            sweep_blacklist(tmp_path, STAMP)
-    else:
-        assert sweep_blacklist(tmp_path, STAMP).files == []
+    sweep = sweep_blacklist(tmp_path, STAMP)
+
+    assert sweep.files == ([("aaa", "Fluke - Zion.mp3")] if taken else [])
+    assert (error in sweep.error) if error else sweep.error == ""
     assert [path.name for path in (tmp_path / "afro").iterdir()] == ["Fluke - Zion.mp3"]
+    assert [path.name for path in (tmp_path / "zzz").iterdir()] == ["Fluke - Zion.mp3"]
 
 
 @pytest.mark.parametrize(

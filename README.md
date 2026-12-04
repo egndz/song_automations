@@ -189,7 +189,7 @@ song-automations blacklist mabudede kususa
 song-automations blacklist
 ```
 
-The words pick the files whose name holds all of them, in any folder. Their names are written to `blacklist.txt` in the library, one `Artists - Title` per line, and the files move to a dated folder in the Trash. This reaches every folder, also the ones without a line in `playlists.tsv`. Words that fit more than three tracks are refused, and a track that has no file can be added by its full name. From then on `mirror` removes a blacklisted file wherever it shows up again, does not list the track as missing, and tells you when a playlist still holds it. Your Spotify playlists are not changed. Without words the command shows the list.
+The words pick the track whose file name holds all of them as whole words, in any folder. Its name is written to `blacklist.txt` in the library, one `Artists - Title` per line, and its files move to a dated folder in the Trash. This reaches every folder, also the ones without a line in `playlists.tsv`. Words that fit more than one track are refused and the tracks are listed, so nothing goes that you did not mean. A line that starts with `#` is a note. A track that has no file can be added by its full name. From then on `mirror` removes a blacklisted file wherever it shows up again, does not list the track as missing, and tells you when a playlist still holds it. Your Spotify playlists are not changed. Without words the command shows the list.
 
 ### Undo a sync
 

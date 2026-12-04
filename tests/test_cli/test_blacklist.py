@@ -108,7 +108,10 @@ def test_blacklist_adds_the_track_and_takes_its_files_out(library, flat, words, 
 @pytest.mark.parametrize(
     ("arguments", "said"),
     [
-        (["kususa"], "These words fit 4 tracks."),
+        (["kususa"], "These words fit 4 tracks, so nothing was done."),
+        (["kususa", "remix", "bicep"], "No file in the library has all of these words."),
+        (["mabu"], "No file in the library has all of these words."),
+        (["glue", "kususa"], "No file in the library has all of these words."),
         (["nobody", "nothing"], "No file in the library has all of these words."),
         (["--library", "no-such-folder", "mabudede"], "Pass --library with the library folder or set LOCAL_LIBRARY_DIR."),
     ],

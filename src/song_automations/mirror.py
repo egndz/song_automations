@@ -114,10 +114,12 @@ class Sweep:
     Args:
         files: Folder name and file name of each file, or of each that would go on a dry run.
         moved_to: Where the files went, None when none moved.
+        error: Why the sweep stopped early, empty when it went through.
     """
 
     files: list[tuple[str, str]] = field(default_factory=list)
     moved_to: Path | None = None
+    error: str = ""
 
 
 def name_key(text: str) -> str:
@@ -131,6 +133,19 @@ def name_key(text: str) -> str:
     """
     plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
     return "".join(c for c in plain.casefold() if c.isalnum())
+
+
+def name_words(text: str) -> set[str]:
+    """Splits a name into its words.
+
+    Args:
+        text: File name without suffix, or words someone typed.
+
+    Returns:
+        The lowercase runs of letters and digits, accents dropped.
+    """
+    plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return set(re.findall(r"[^\W_]+", plain.casefold()))
 
 
 def track_keys(track: SpotifyTrack) -> set[str]:
@@ -245,13 +260,13 @@ def read_blacklist(library: Path) -> list[str]:
         library: Folder that holds the blacklist file.
 
     Returns:
-        One name per line of the file, empty when there is no file.
+        One name per line of the file, lines that start with `#` left out, empty when there is no file.
     """
     path = library / BLACKLIST_FILE
     if not path.is_file():
         return []
     lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
-    return [line for line in lines if name_key(line)]
+    return [line for line in lines if name_key(line) and not line.startswith("#")]
 
 
 def blocked_keys(library: Path) -> frozenset[str]:
@@ -269,6 +284,8 @@ def blocked_keys(library: Path) -> frozenset[str]:
 def find_files(library: Path, words: list[str]) -> list[Path]:
     """Finds the audio files whose name holds every one of the words.
 
+    Only whole words count, so `dub` does not fit a file of Dubfire.
+
     Args:
         library: Library folder.
         words: Words of an artist or a title.
@@ -276,14 +293,14 @@ def find_files(library: Path, words: list[str]) -> list[Path]:
     Returns:
         The files of every folder that fit, empty when no word holds a letter or digit.
     """
-    keys = [key for key in map(name_key, words) if key]
-    if not keys:
+    asked = name_words(" ".join(words))
+    if not asked:
         return []
     return [
         path
         for folder in library_folders(library)
         for path in audio_files(folder)
-        if all(key in name_key(path.stem) for key in keys)
+        if asked <= name_words(path.stem)
     ]
 
 
@@ -325,10 +342,7 @@ def sweep_blacklist(library: Path, stamp: str, only: str | None = None, dry_run:
         dry_run: Whether to only report.
 
     Returns:
-        The files that went, or that would go.
-
-    Raises:
-        MirrorError: When the folder for the files cannot be made.
+        The files that went, or that would go, and why the sweep stopped when a file could not be moved.
     """
     blocked = blocked_keys(library)
     sweep = Sweep()
@@ -341,18 +355,21 @@ def sweep_blacklist(library: Path, stamp: str, only: str | None = None, dry_run:
         banned = [path for path in audio_files(folder) if name_key(path.stem) in blocked]
         if not banned:
             continue
-        if not dry_run:
-            try:
-                (removed_to / folder.name).mkdir(parents=True)
-            except OSError as error:
-                raise MirrorError(
-                    f"Could not make {removed_to / folder.name} ({error.strerror}), "
-                    f"so the files in {folder.name} stayed."
-                ) from error
+        if dry_run:
+            sweep.files.extend((folder.name, path.name) for path in banned)
+            continue
+        try:
+            (removed_to / folder.name).mkdir(parents=True)
             for path in banned:
                 shutil.move(str(path), removed_to / folder.name / path.name)
-            sweep.moved_to = removed_to
-        sweep.files.extend((folder.name, path.name) for path in banned)
+                sweep.files.append((folder.name, path.name))
+                sweep.moved_to = removed_to
+        except OSError as error:
+            sweep.error = (
+                f"Could not move the blacklisted files of {folder.name} to {removed_to / folder.name} "
+                f"({error.strerror}), so the sweep stopped there."
+            )
+            break
     return sweep
 
 
