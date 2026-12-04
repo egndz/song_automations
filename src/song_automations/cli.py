@@ -30,10 +30,18 @@ from song_automations.matching.isrc import IsrcFinder
 from song_automations.matching.matcher import Tier
 from song_automations.matching.resolver import SpotifySearcher
 from song_automations.mirror import (
+    BLACKLIST_FILE,
+    FEW_FILES,
     LINKS_FILE,
     FolderResult,
     MirrorError,
+    Sweep,
+    add_to_blacklist,
+    find_files,
     mirror_library,
+    name_key,
+    read_blacklist,
+    sweep_blacklist,
     unlinked_folders,
 )
 from song_automations.notify import notify_attention
@@ -483,7 +491,7 @@ def _print_mirror_details(result: FolderResult, dry_run: bool) -> None:
         result: Result of one folder.
         dry_run: Whether nothing was moved.
     """
-    if not (result.skipped or result.removed or result.unsure or result.missing):
+    if not (result.skipped or result.removed or result.unsure or result.missing or result.blocked):
         return
     console.print(f"\n[bold]{escape(result.folder)}[/bold]")
     if result.skipped:
@@ -500,6 +508,26 @@ def _print_mirror_details(result: FolderResult, dry_run: bool) -> None:
         console.print("  In the playlist, no file yet:")
         for title in result.missing:
             console.print(f"    {escape(title)}")
+    if result.blocked:
+        console.print("  On the blacklist, still in the playlist:")
+        for title in result.blocked:
+            console.print(f"    {escape(title)}")
+
+
+def _print_sweep(sweep: Sweep, dry_run: bool) -> None:
+    """Prints the files the blacklist took out.
+
+    Args:
+        sweep: Files that went, or that would go.
+        dry_run: Whether nothing was moved.
+    """
+    if not sweep.files:
+        return
+    console.print("\nOn the blacklist, would be removed:" if dry_run else "\nRemoved, on the blacklist:")
+    for folder, name in sweep.files:
+        console.print(f"  {escape(folder)}/{escape(name)}", soft_wrap=True)
+    if sweep.moved_to:
+        console.print(f"They are in {escape(str(sweep.moved_to))}", soft_wrap=True)
 
 
 @app.command("mirror")
@@ -532,6 +560,7 @@ def mirror(
         client = SpotifyClient(settings)
         try:
             results = mirror_library(client, library.expanduser(), stamp, only, dry_run, force)
+            sweep = sweep_blacklist(library.expanduser(), stamp, only, dry_run)
             loose = unlinked_folders(library.expanduser(), client.get_user_playlists())
         except MirrorError as error:
             console.print(f"[red]{escape(str(error))}[/red]")
@@ -539,14 +568,66 @@ def mirror(
     console.print(_mirror_table(results, dry_run))
     for result in results:
         _print_mirror_details(result, dry_run)
+    _print_sweep(sweep, dry_run)
     if not loose:
         return
-    console.print(f"\nFolders without a line in {LINKS_FILE}, left alone: {escape(', '.join(name for name, _ in loose))}")
+    console.print(f"\nFolders without a line in {LINKS_FILE}, left alone but for the blacklist: {escape(', '.join(name for name, _ in loose))}")
     known = [(name, playlist) for name, playlist in loose if playlist is not None]
     if known:
         console.print("These carry the name of one of your playlists. Add the line to have the folder follow it:")
     for name, playlist in known:
         console.print(f"  {escape(name)}\thttps://open.spotify.com/playlist/{playlist.id}", soft_wrap=True)
+
+
+@app.command("blacklist")
+def blacklist(
+    words: Annotated[
+        list[str] | None,
+        typer.Argument(help="Words of the track to keep out, or its full name as 'Artists - Title'. Without words the list is shown."),
+    ] = None,
+    library: Annotated[
+        Path | None,
+        typer.Option("--library", help="Folder with one folder per playlist. Default: LOCAL_LIBRARY_DIR."),
+    ] = None,
+) -> None:
+    """Keep a track out of every local folder, whatever its playlists say."""
+    settings = _init_settings()
+    library = library or settings.local_library_dir
+    if library is None or not library.expanduser().is_dir():
+        console.print("[red]Pass --library with the library folder or set LOCAL_LIBRARY_DIR.[/red]")
+        raise typer.Exit(1)
+    library = library.expanduser()
+    if not words:
+        names = read_blacklist(library)
+        console.print(f"{len(names)} on the blacklist in {escape(str(library / BLACKLIST_FILE))}", soft_wrap=True)
+        for name in names:
+            console.print(f"  {escape(name)}", soft_wrap=True)
+        return
+    names = list({name_key(found.stem): found.stem for found in find_files(library, words)}.values())
+    typed = " ".join(words)
+    if not names and " - " in typed and name_key(typed):
+        names = [typed]
+    if not names:
+        console.print(
+            "[red]No file in the library has all of these words. To keep out a track that has no file, "
+            "give its full name as 'Artists - Title'.[/red]"
+        )
+        raise typer.Exit(1)
+    if len(names) > FEW_FILES:
+        console.print(f"[red]These words fit {len(names)} tracks. Add words until only the ones you mean are left:[/red]")
+        for name in sorted(names):
+            console.print(f"  {escape(name)}", soft_wrap=True)
+        raise typer.Exit(1)
+    added = add_to_blacklist(library, names)
+    for name in names:
+        said = "Added to the blacklist" if " ".join(name.split()) in added else "Already on the blacklist"
+        console.print(f"{said}: {escape(name)}", soft_wrap=True)
+    try:
+        sweep = sweep_blacklist(library, datetime.now().strftime("%Y-%m-%d %H%M%S"))
+    except MirrorError as error:
+        console.print(f"[red]{escape(str(error))}[/red]")
+        raise typer.Exit(1) from error
+    _print_sweep(sweep, dry_run=False)
 
 
 @app.command("login")

@@ -84,7 +84,7 @@ def test_mirror_removes_what_left_the_playlist(library, flat, options, left, sai
     assert said in output
     assert "Fluke - Zion.mp3" in output
     assert "Overmono - So U Kno" in output
-    assert "left alone: funk_house" in output
+    assert "left alone but for the blacklist: funk_house" in output
     assert "https://open.spotify.com/playlist/funkid" in output
     assert sorted(path.name for path in (library / "set").iterdir()) == left
     assert [path.name for path in (library / "funk_house").iterdir()] == ["Old - Song.mp3"]
