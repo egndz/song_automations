@@ -173,7 +173,7 @@ song-automations mirror ~/Music/sets
 song-automations mirror ~/Music/sets --only vibing_set
 ```
 
-- **Links**: the library holds a `playlists.tsv`. Each line is a folder name, then a tab or spaces, then the link of the Spotify playlist the folder follows. A folder can follow one playlist only. Folders without a line are never touched, and the ones that carry the name of one of your playlists are listed with the line to add.
+- **Links**: the library holds a `playlists.tsv`. Each line is a folder name, then a tab or spaces, then the link of the Spotify playlist the folder follows. A folder can follow one playlist only. Folders without a line are left alone but for the blacklist, and the ones that carry the name of one of your playlists are listed with the line to add.
 - **Which file is which track**: files are expected to be named `Artists - Title`. Names are compared on letters and digits only, so punctuation, case and accents do not matter.
 - **Removed files**: they move to a dated folder in the Trash on a Mac, and to `.removed` inside the library elsewhere. Nothing is deleted for good.
 - **Close names**: a file whose name is nearly that of a playlist track without a file is kept and listed, since the title may only have been edited on Spotify.
@@ -181,6 +181,15 @@ song-automations mirror ~/Music/sets --only vibing_set
 - **Files you added to the playlist yourself**: a track that Spotify shows as a local file counts as part of the playlist, so its file stays.
 - **Missing files**: playlist tracks without a file are listed. The command does not fetch audio.
 - **Setting**: `LOCAL_LIBRARY_DIR` names the library so the folder does not have to be passed.
+
+A track you never want in the library goes on the blacklist:
+
+```bash
+song-automations blacklist mabudede kususa
+song-automations blacklist
+```
+
+The words pick the track whose file name holds all of them as whole words, in any folder. Its name is written to `blacklist.txt` in the library, one `Artists - Title` per line, and its files move to a dated folder in the Trash. This reaches every folder, also the ones without a line in `playlists.tsv`. Words that fit more than one track are refused and the tracks are listed, so nothing goes that you did not mean. A line that starts with `#` is a note. A track that has no file can be added by its full name. From then on `mirror` removes a blacklisted file wherever it shows up again, does not list the track as missing, and tells you when a playlist still holds it. Your Spotify playlists are not changed. Without words the command shows the list.
 
 ### Undo a sync
 

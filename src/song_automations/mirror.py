@@ -4,7 +4,8 @@ A library is a folder that holds one folder of audio files per playlist and a
 `playlists.tsv` that links folder names to Spotify playlists. Spotify is the
 source of truth: a file whose track left the playlist is set aside, and a
 track without a file is reported. Nothing is fetched and nothing is deleted
-for good.
+for good. A `blacklist.txt` names tracks that are kept out of every folder,
+whatever the playlists say.
 """
 
 import re
@@ -21,6 +22,7 @@ from spotipy import SpotifyException
 from song_automations.clients.spotify import SpotifyPlaylist, SpotifyTrack
 
 LINKS_FILE = "playlists.tsv"
+BLACKLIST_FILE = "blacklist.txt"
 AUDIO_SUFFIXES = frozenset({".mp3", ".m4a", ".flac", ".wav", ".aiff", ".aif", ".opus", ".ogg"})
 PLAYLIST_ID = re.compile(r"playlist[/:]([A-Za-z0-9]+)")
 NEAR_NAME = 90
@@ -89,6 +91,7 @@ class FolderResult:
         removed: Names of the files set aside, or that would be on a dry run.
         unsure: File name and track title of each file kept on a close name.
         missing: Titles of the playlist tracks without a file.
+        blocked: Titles of the playlist tracks that are on the blacklist.
         skipped: Why the folder was left alone, empty when it was mirrored.
         moved_to: Where the removed files went, None when none moved.
     """
@@ -99,8 +102,24 @@ class FolderResult:
     removed: list[str] = field(default_factory=list)
     unsure: list[tuple[str, str]] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
+    blocked: list[str] = field(default_factory=list)
     skipped: str = ""
     moved_to: Path | None = None
+
+
+@dataclass
+class Sweep:
+    """Files taken out of the library because their track is on the blacklist.
+
+    Args:
+        files: Folder name and file name of each file, or of each that would go on a dry run.
+        moved_to: Where the files went, None when none moved.
+        error: Why the sweep stopped early, empty when it went through.
+    """
+
+    files: list[tuple[str, str]] = field(default_factory=list)
+    moved_to: Path | None = None
+    error: str = ""
 
 
 def name_key(text: str) -> str:
@@ -114,6 +133,19 @@ def name_key(text: str) -> str:
     """
     plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
     return "".join(c for c in plain.casefold() if c.isalnum())
+
+
+def name_words(text: str) -> set[str]:
+    """Splits a name into its words.
+
+    Args:
+        text: File name without suffix, or words someone typed.
+
+    Returns:
+        The lowercase runs of letters and digits, accents dropped.
+    """
+    plain = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return set(re.findall(r"[^\W_]+", plain.casefold()))
 
 
 def track_keys(track: SpotifyTrack) -> set[str]:
@@ -209,6 +241,138 @@ def audio_files(folder: Path) -> list[Path]:
     )
 
 
+def library_folders(library: Path) -> list[Path]:
+    """Lists the folders of a library.
+
+    Args:
+        library: Library folder.
+
+    Returns:
+        The folders sorted by name, hidden ones left out.
+    """
+    return sorted(path for path in library.iterdir() if path.is_dir() and not path.name.startswith("."))
+
+
+def read_blacklist(library: Path) -> list[str]:
+    """Reads the names of the tracks that are kept out of the library.
+
+    Args:
+        library: Folder that holds the blacklist file.
+
+    Returns:
+        One name per line of the file, lines that start with `#` left out, empty when there is no file.
+    """
+    path = library / BLACKLIST_FILE
+    if not path.is_file():
+        return []
+    lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
+    return [line for line in lines if name_key(line) and not line.startswith("#")]
+
+
+def blocked_keys(library: Path) -> frozenset[str]:
+    """Builds the keys of the tracks on the blacklist.
+
+    Args:
+        library: Library folder.
+
+    Returns:
+        The key of every name on the blacklist.
+    """
+    return frozenset(name_key(name) for name in read_blacklist(library))
+
+
+def find_files(library: Path, words: list[str]) -> list[Path]:
+    """Finds the audio files whose name holds every one of the words.
+
+    Only whole words count, so `dub` does not fit a file of Dubfire.
+
+    Args:
+        library: Library folder.
+        words: Words of an artist or a title.
+
+    Returns:
+        The files of every folder that fit, empty when no word holds a letter or digit.
+    """
+    asked = name_words(" ".join(words))
+    if not asked:
+        return []
+    return [
+        path
+        for folder in library_folders(library)
+        for path in audio_files(folder)
+        if asked <= name_words(path.stem)
+    ]
+
+
+def add_to_blacklist(library: Path, names: list[str]) -> list[str]:
+    """Writes names to the blacklist.
+
+    Args:
+        library: Library folder.
+        names: Track names as `Artists - Title`.
+
+    Returns:
+        The names that were not on the list yet.
+    """
+    known = set(blocked_keys(library))
+    added = []
+    for name in names:
+        key = name_key(name)
+        if key and key not in known:
+            known.add(key)
+            added.append(" ".join(name.split()))
+    if added:
+        path = library / BLACKLIST_FILE
+        before = path.read_text(encoding="utf-8") if path.is_file() else ""
+        if before and not before.endswith("\n"):
+            before += "\n"
+        path.write_text(before + "".join(f"{name}\n" for name in added), encoding="utf-8")
+    return added
+
+
+def sweep_blacklist(library: Path, stamp: str, only: str | None = None, dry_run: bool = False) -> Sweep:
+    """Sets aside every file whose track is on the blacklist.
+
+    Every folder of the library is swept, linked to a playlist or not.
+
+    Args:
+        library: Library folder.
+        stamp: Time of the run, part of the name of the folder the files go to.
+        only: Name of the single folder to sweep, None for all.
+        dry_run: Whether to only report.
+
+    Returns:
+        The files that went, or that would go, and why the sweep stopped when a file could not be moved.
+    """
+    blocked = blocked_keys(library)
+    sweep = Sweep()
+    if not blocked:
+        return sweep
+    removed_to = removed_root(library) / f"blacklist {stamp}"
+    for folder in library_folders(library):
+        if only is not None and folder.name != only:
+            continue
+        banned = [path for path in audio_files(folder) if name_key(path.stem) in blocked]
+        if not banned:
+            continue
+        if dry_run:
+            sweep.files.extend((folder.name, path.name) for path in banned)
+            continue
+        try:
+            (removed_to / folder.name).mkdir(parents=True)
+            for path in banned:
+                shutil.move(str(path), removed_to / folder.name / path.name)
+                sweep.files.append((folder.name, path.name))
+                sweep.moved_to = removed_to
+        except OSError as error:
+            sweep.error = (
+                f"Could not move the blacklisted files of {folder.name} to {removed_to / folder.name} "
+                f"({error.strerror}), so the sweep stopped there."
+            )
+            break
+    return sweep
+
+
 def _twin(path: Path, tracks: list[SpotifyTrack]) -> SpotifyTrack | None:
     """Finds a track whose name is close to a file name.
 
@@ -284,13 +448,15 @@ def mirror_folder(
     removed_to: Path,
     dry_run: bool = False,
     force: bool = False,
+    blocked: frozenset[str] = frozenset(),
 ) -> FolderResult:
     """Sets aside the files of a folder whose track left the playlist.
 
     A folder that would lose all or most of its files is left alone unless
     forced, since that looks like a link to the wrong playlist. A folder for
     the removed files that cannot be made, or that is already there, also
-    leaves the folder alone.
+    leaves the folder alone. A track on the blacklist counts as not in the
+    playlist, and its file is left to the blacklist sweep.
 
     Args:
         folder: Playlist folder.
@@ -298,18 +464,21 @@ def mirror_folder(
         removed_to: Folder the removed files move to. It must not exist yet.
         dry_run: Whether to only report.
         force: Whether to remove even when most files would go.
+        blocked: Keys of the tracks on the blacklist.
 
     Returns:
         What was done.
     """
-    files = audio_files(folder)
-    plan = plan_folder(files, tracks)
+    files = [path for path in audio_files(folder) if name_key(path.stem) not in blocked]
+    banned = [track for track in tracks if track_keys(track) & blocked]
+    plan = plan_folder(files, [track for track in tracks if not track_keys(track) & blocked])
     result = FolderResult(
         folder=folder.name,
         tracks=len(tracks),
         files=len(files),
         unsure=[(path.name, track_title(track)) for path, track in plan.unsure],
         missing=[track_title(track) for track in plan.missing],
+        blocked=[track_title(track) for track in banned],
     )
     most = len(plan.remove) > max(len(files) * MOST, FEW_FILES)
     if plan.remove and (most or len(plan.remove) == len(files)) and not force:
@@ -363,6 +532,7 @@ def mirror_library(
         if not links:
             raise MirrorError(f"{LINKS_FILE} has no line for the folder '{only}'.")
     root = removed_root(library)
+    blocked = blocked_keys(library)
     results = []
     for link in links:
         try:
@@ -372,7 +542,7 @@ def mirror_library(
             results.append(FolderResult(folder=link.folder, skipped=reason))
             continue
         results.append(
-            mirror_folder(library / link.folder, tracks, root / f"{link.folder} {stamp}", dry_run, force)
+            mirror_folder(library / link.folder, tracks, root / f"{link.folder} {stamp}", dry_run, force, blocked)
         )
     return results
 
@@ -393,8 +563,8 @@ def unlinked_folders(library: Path, playlists: list[SpotifyPlaylist]) -> list[tu
     for playlist in playlists:
         by_folder.setdefault(folder_name(playlist.name), []).append(playlist)
     found = []
-    for path in sorted(library.iterdir()):
-        if not path.is_dir() or path.name.startswith(".") or path.name in linked:
+    for path in library_folders(library):
+        if path.name in linked:
             continue
         candidates = by_folder.get(path.name, [])
         found.append((path.name, candidates[0] if len(candidates) == 1 else None))

@@ -10,13 +10,17 @@ from song_automations.clients.spotify import SpotifyPlaylist, SpotifyTrack
 from song_automations.mirror import (
     Link,
     MirrorError,
+    add_to_blacklist,
+    find_files,
     folder_name,
     mirror_folder,
     mirror_library,
     name_key,
     plan_folder,
+    read_blacklist,
     read_links,
     removed_root,
+    sweep_blacklist,
     unlinked_folders,
 )
 
@@ -363,3 +367,129 @@ def test_unlinked_folders_name_the_playlist_they_seem_to_follow(tmp_path, playli
     found = unlinked_folders(tmp_path, held)
 
     assert [(name, playlist.name if playlist else None) for name, playlist in found] == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "names"),
+    [
+        (None, []),
+        ("", []),
+        ("A, B - Song (X Remix)\n\n  Fluke - Zion  \n---\n# old bans\n", ["A, B - Song (X Remix)", "Fluke - Zion"]),
+    ],
+)
+def test_read_blacklist_reads_one_name_per_line(tmp_path, text, names):
+    """Each line with a letter or digit is a name, and no file means an empty list."""
+    if text is not None:
+        (tmp_path / "blacklist.txt").write_text(text, encoding="utf-8")
+
+    assert read_blacklist(tmp_path) == names
+
+
+@pytest.mark.parametrize(
+    ("words", "found"),
+    [
+        (["mabudede", "KUSUSA"], ["afro/A, Kususa - Mabudede (Kususa Remix).mp3", "sunset/A, Kususa - Mabudede (Kususa Remix).mp3"]),
+        (["kususa"], ["afro/A, Kususa - Mabudede (Kususa Remix).mp3", "afro/Kususa - Other.mp3", "sunset/A, Kususa - Mabudede (Kususa Remix).mp3"]),
+        (["mabudede", "nobody"], []),
+        (["Mabudede (kususa remix)"], ["afro/A, Kususa - Mabudede (Kususa Remix).mp3", "sunset/A, Kususa - Mabudede (Kususa Remix).mp3"]),
+        (["mabu"], []),
+        (["oth"], []),
+        (["!!", "-"], []),
+        (["notes"], []),
+    ],
+)
+def test_find_files_needs_every_word_in_the_name(tmp_path, words, found):
+    """A file fits when its name holds every word, in any folder, and only audio counts."""
+    fill(tmp_path / "afro", ["A, Kususa - Mabudede (Kususa Remix).mp3", "Kususa - Other.mp3", "notes.txt"])
+    fill(tmp_path / "sunset", ["A, Kususa - Mabudede (Kususa Remix).mp3"])
+    fill(tmp_path / ".hidden", ["Kususa - Mabudede.mp3"])
+
+    assert [f"{path.parent.name}/{path.name}" for path in find_files(tmp_path, words)] == found
+
+
+@pytest.mark.parametrize(
+    ("before", "names", "added", "after"),
+    [
+        (None, ["Fluke - Zion"], ["Fluke - Zion"], "Fluke - Zion\n"),
+        ("Fluke - Zion", ["A - B", "fluke: ZION", "A  -  B!"], ["A - B"], "Fluke - Zion\nA - B\n"),
+        ("Fluke - Zion\n", ["Fluke - Zion", "--"], [], "Fluke - Zion\n"),
+    ],
+)
+def test_add_to_blacklist_writes_each_track_once(tmp_path, before, names, added, after):
+    """A name is written when no line names the same track yet."""
+    if before is not None:
+        (tmp_path / "blacklist.txt").write_text(before, encoding="utf-8")
+
+    assert add_to_blacklist(tmp_path, names) == added
+    assert (tmp_path / "blacklist.txt").read_text(encoding="utf-8") == after
+
+
+@pytest.mark.parametrize(
+    ("only", "dry_run", "files", "left"),
+    [
+        (None, False, [("afro", "Fluke - Zion.mp3"), ("sunset", "Fluke - ZION!.mp3")], ["Bicep - Glue.mp3"]),
+        ("sunset", False, [("sunset", "Fluke - ZION!.mp3")], ["Bicep - Glue.mp3", "Fluke - Zion.mp3"]),
+        (None, True, [("afro", "Fluke - Zion.mp3"), ("sunset", "Fluke - ZION!.mp3")], ["Bicep - Glue.mp3", "Fluke - Zion.mp3"]),
+    ],
+)
+def test_sweep_blacklist_takes_the_files_out_of_every_folder(tmp_path, monkeypatch, only, dry_run, files, left):
+    """Blacklisted files go from every folder asked for, each kept under its folder name."""
+    monkeypatch.setattr(mirror, "removed_root", lambda library: library / ".removed")
+    fill(tmp_path / "afro", ["Bicep - Glue.mp3", "Fluke - Zion.mp3"])
+    fill(tmp_path / "sunset", ["Fluke - ZION!.mp3"])
+    (tmp_path / "blacklist.txt").write_text("Fluke - Zion\n", encoding="utf-8")
+
+    sweep = sweep_blacklist(tmp_path, STAMP, only, dry_run)
+
+    removed_to = tmp_path / ".removed" / f"blacklist {STAMP}"
+    assert sweep.files == files
+    assert sweep.moved_to == (None if dry_run else removed_to)
+    assert sorted(path.name for path in (tmp_path / "afro").iterdir()) == left
+    assert [(folder, name) for folder, name in files if (removed_to / folder / name).is_file()] == ([] if dry_run else files)
+
+
+@pytest.mark.parametrize(
+    ("listed", "taken", "error"),
+    [
+        ("", False, None),
+        ("Fluke - Zion\n", True, "so the sweep stopped there"),
+    ],
+)
+def test_sweep_blacklist_moves_nothing_it_cannot_place(tmp_path, monkeypatch, listed, taken, error):
+    """An empty blacklist sweeps nothing, and a folder that cannot be made stops the sweep and is reported."""
+    monkeypatch.setattr(mirror, "removed_root", lambda library: library / ".removed")
+    fill(tmp_path / "aaa", ["Fluke - Zion.mp3"])
+    fill(tmp_path / "afro", ["Fluke - Zion.mp3"])
+    fill(tmp_path / "zzz", ["Fluke - Zion.mp3"])
+    (tmp_path / "blacklist.txt").write_text(listed, encoding="utf-8")
+    if taken:
+        fill(tmp_path / ".removed" / f"blacklist {STAMP}" / "afro", [])
+
+    sweep = sweep_blacklist(tmp_path, STAMP)
+
+    assert sweep.files == ([("aaa", "Fluke - Zion.mp3")] if taken else [])
+    assert (error in sweep.error) if error else sweep.error == ""
+    assert [path.name for path in (tmp_path / "afro").iterdir()] == ["Fluke - Zion.mp3"]
+    assert [path.name for path in (tmp_path / "zzz").iterdir()] == ["Fluke - Zion.mp3"]
+
+
+@pytest.mark.parametrize(
+    ("names", "removed", "missing", "blocked"),
+    [
+        (["Bicep - Glue.mp3", "Fluke - Zion.mp3"], [], [], ["Fluke - Zion"]),
+        (["Bicep - Glue.mp3"], [], [], ["Fluke - Zion"]),
+        (["Bicep - Glue.mp3", "Fluke - Zion.mp3", "Old - Song.mp3"], ["Old - Song.mp3"], [], ["Fluke - Zion"]),
+    ],
+)
+def test_mirror_folder_counts_a_blacklisted_track_as_not_in_the_playlist(tmp_path, names, removed, missing, blocked):
+    """A blacklisted track is not missing, and its file is left to the blacklist sweep."""
+    fill(tmp_path / "set", names)
+    tracks = [track("Bicep", "Glue"), track("Fluke", "Zion")]
+
+    result = mirror_folder(
+        tmp_path / "set", tracks, tmp_path / "gone", dry_run=True, blocked=frozenset({name_key("Fluke - Zion")})
+    )
+
+    assert (result.removed, result.missing, result.blocked) == (removed, missing, blocked)
+    assert result.tracks == 2
+    assert result.files == len([name for name in names if "Zion" not in name])
