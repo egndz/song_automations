@@ -1,6 +1,7 @@
 """Command-line interface for song-automations."""
 
 import logging
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -73,6 +74,7 @@ from song_automations.snapshots import (
 from song_automations.state.bundle import StateBundleError, export_state, import_state
 from song_automations.state.tracker import StateTracker
 from song_automations.sync.engine import OperationType, SyncEngine, SyncResult
+from song_automations.tags import TagFix, fill_library
 from song_automations.want.sync import sync_want_playlist
 
 app = typer.Typer(
@@ -530,6 +532,25 @@ def _print_sweep(sweep: Sweep, dry_run: bool) -> None:
         console.print(f"[red]{escape(sweep.error)}[/red]", soft_wrap=True)
 
 
+def _print_tag_fixes(fixes: list[TagFix], dry_run: bool) -> None:
+    """Prints how many files had tags filled in, per folder, and the files left alone.
+
+    Args:
+        fixes: One entry per file that was filled in or could not be.
+        dry_run: Whether nothing was written.
+    """
+    counts = Counter(fix.folder for fix in fixes if fix.fields)
+    if counts:
+        said = "Tags would be filled in for" if dry_run else "Tags filled in for"
+        folders = ", ".join(f"{escape(folder)} ({count})" for folder, count in counts.items())
+        console.print(f"\n{said} {sum(counts.values())} files: {folders}", soft_wrap=True)
+    if counts and not dry_run:
+        console.print("Rekordbox keeps what it read at import: select the tracks there, right-click and choose Reload Tags.")
+    for fix in fixes:
+        if fix.error:
+            console.print(f"[yellow]Tags of {escape(fix.folder)}/{escape(fix.name)} left alone: {escape(fix.error)}[/yellow]", soft_wrap=True)
+
+
 @app.command("mirror")
 def mirror(
     library: Annotated[
@@ -561,6 +582,7 @@ def mirror(
         try:
             results = mirror_library(client, library.expanduser(), stamp, only, dry_run, force)
             sweep = sweep_blacklist(library.expanduser(), stamp, only, dry_run)
+            fixes = fill_library(library.expanduser(), only, dry_run)
             loose = unlinked_folders(library.expanduser(), client.get_user_playlists())
         except MirrorError as error:
             console.print(f"[red]{escape(str(error))}[/red]")
@@ -569,6 +591,7 @@ def mirror(
     for result in results:
         _print_mirror_details(result, dry_run)
     _print_sweep(sweep, dry_run)
+    _print_tag_fixes(fixes, dry_run)
     if not loose:
         return
     console.print(f"\nFolders without a line in {LINKS_FILE}, left alone but for the blacklist: {escape(', '.join(name for name, _ in loose))}")
@@ -626,6 +649,33 @@ def blacklist(
     _print_sweep(sweep, dry_run=False)
     if sweep.error:
         raise typer.Exit(1)
+
+
+@app.command("tags")
+def tags(
+    library: Annotated[
+        Path | None,
+        typer.Argument(help="Folder with one folder per playlist. Default: LOCAL_LIBRARY_DIR."),
+    ] = None,
+    only: Annotated[
+        str | None,
+        typer.Option("--only", help="Go through just this folder."),
+    ] = None,
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", "-n", help="Show what would be filled in without writing anything."),
+    ] = False,
+) -> None:
+    """Fill in the title, artist, album and genre that Rekordbox cannot see in a file."""
+    settings = _init_settings()
+    library = library or settings.local_library_dir
+    if library is None or not library.expanduser().is_dir():
+        console.print("[red]Pass the library folder or set LOCAL_LIBRARY_DIR.[/red]")
+        raise typer.Exit(1)
+    fixes = fill_library(library.expanduser(), only, dry_run)
+    _print_tag_fixes(fixes, dry_run)
+    if not fixes:
+        console.print("Nothing to fill in.")
 
 
 @app.command("login")
